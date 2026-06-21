@@ -50,6 +50,9 @@ internal/
   lathe-tag/SKILL.md              /lathe-tag — picks/backfills search tags for stored tutorials
   lathe-voice/SKILL.md            /lathe-voice — authors a custom writing voice, then persists it via lathe voice add
 docs/design-system.md            design-system docs (tokens, type scale, components, how-to-add)
+Dockerfile                        non-root Alpine image that serves a tutorials library headlessly (binds 0.0.0.0); .dockerignore trims the build context
+charts/lathe/                     Helm chart to self-host the server on Kubernetes (git-sync or PVC tutorials, per-user progress volume, optional ingress auth) — see charts/lathe/README.md
+scripts/release.sh                build+push the image and package+push the chart to any OCI registry (registry/version via args or $LATHE_* env)
 ```
 
 ## Build, test, run
