@@ -22,11 +22,18 @@ Serving tutorials from: {{ include "lathe.tutorialsDir" . }}
 Reading progress:
 {{- if .Values.progress.enabled }}
   enabled, stored at {{ .Values.progress.mountPath }} (storage: {{ .Values.progress.storage.type }})
+  per-user: {{ if eq (include "lathe.trustUserHeader" .) "true" }}ON (keyed by the "{{ .Values.config.userHeader }}" header){{ else }}OFF — the header is untrusted, so everyone shares the "default" bucket{{ end }}
   {{- if eq .Values.progress.storage.type "emptyDir" }}
   WARNING: progress.storage.type=emptyDir — reading progress is lost on Pod restart.
   {{- end }}
 {{- else }}
   DISABLED (progress.enabled=false): no progress volume, so saving is off.
+{{- end }}
+
+{{- if gt (int .Values.replicaCount) 1 }}
+
+NOTE: replicaCount={{ .Values.replicaCount }} — shared volumes must be ReadWriteMany,
+and progress is coherent across pods only on a shared (RWX) volume.
 {{- end }}
 
 {{- if not .Values.tutorials.readOnly }}
@@ -62,9 +69,12 @@ forwardUser (needs snippet support) or use auth.type=custom (external auth).
 {{- end }}
 {{- else if eq .Values.ingress.auth.type "custom" }}
 
-Auth: custom. Ensure your auth layer injects the "{{ .Values.config.userHeader }}"
-header (matching config.userHeader) so per-user progress works, and that the
-upstream Host header is preserved (the save endpoint uses a same-origin check).
+Auth: custom. For per-user progress, your auth layer must inject the
+"{{ .Values.config.userHeader }}" header AND strip any client-supplied copy
+(e.g. oauth2-proxy auth-response-headers); then set config.trustUserHeader=true
+{{- if eq (include "lathe.trustUserHeader" .) "true" }} (currently SET — the server trusts the header){{ else }} (currently unset — the server IGNORES the header, so progress is shared until you opt in){{ end }}.
+Also ensure the upstream Host header is preserved (the save endpoint uses a
+same-origin check against it).
 {{- end }}
 {{- end }}
 

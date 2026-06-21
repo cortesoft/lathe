@@ -1,3 +1,14 @@
+{{- /* A single ReadWriteOnce volume can't be shared across pods, so >1 replica
+       needs ReadWriteMany progress (and tutorials) storage. Fail early with a
+       clear message rather than a silent Multi-Attach stall. */ -}}
+{{- if gt (int .Values.replicaCount) 1 }}
+{{- if and .Values.progress.enabled (eq .Values.progress.storage.type "pvc") (has "ReadWriteOnce" .Values.progress.storage.pvc.accessModes) (not (has "ReadWriteMany" .Values.progress.storage.pvc.accessModes)) }}
+{{- fail "replicaCount>1 requires ReadWriteMany progress storage: a ReadWriteOnce PVC can't be shared across pods. Set progress.storage.pvc.accessModes to include ReadWriteMany (with a suitable storageClassName), use progress.storage.type=existingClaim backed by RWX, or keep replicaCount=1." }}
+{{- end }}
+{{- if and (eq .Values.tutorials.storage.type "pvc") (has "ReadWriteOnce" .Values.tutorials.storage.pvc.accessModes) (not (has "ReadWriteMany" .Values.tutorials.storage.pvc.accessModes)) }}
+{{- fail "replicaCount>1 with a ReadWriteOnce tutorials PVC can't be shared across pods. Use ReadWriteMany, an emptyDir with gitSync (per-pod), or keep replicaCount=1." }}
+{{- end }}
+{{- end }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -6,6 +17,10 @@ metadata:
     {{- include "lathe.labels" . | nindent 4 }}
 spec:
   replicas: {{ .Values.replicaCount }}
+  {{- with .Values.strategy }}
+  strategy:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
   selector:
     matchLabels:
       {{- include "lathe.selectorLabels" . | nindent 6 }}
@@ -73,8 +88,11 @@ spec:
             - name: LATHE_PROGRESS_DIR
               value: {{ .Values.progress.mountPath | quote }}
             {{- end }}
+            # Trust the username header only when a trusted layer sets it;
+            # otherwise blank it so the server ignores any client-supplied copy
+            # (everyone -> "default" bucket, no cross-user spoofing).
             - name: LATHE_USER_HEADER
-              value: {{ .Values.config.userHeader | quote }}
+              value: {{ if eq (include "lathe.trustUserHeader" .) "true" }}{{ .Values.config.userHeader | quote }}{{ else }}""{{ end }}
             {{- with .Values.extraEnv }}
             {{- toYaml . | nindent 12 }}
             {{- end }}

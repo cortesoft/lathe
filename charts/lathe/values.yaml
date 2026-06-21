@@ -4,6 +4,14 @@
 
 replicaCount: 1
 
+# Deployment update strategy. Recreate is the safe default: the progress volume
+# is a single ReadWriteOnce PVC by default, and a RollingUpdate's surge Pod
+# can't co-mount it (the rollout would stall on a Multi-Attach error). Switch to
+# RollingUpdate only with ReadWriteMany volumes. replicaCount>1 likewise needs
+# ReadWriteMany progress storage (the chart errors otherwise).
+strategy:
+  type: Recreate
+
 image:
   # Build and push the image from the repo's Dockerfile to a registry your
   # cluster can pull from, then set this. The default is a bare name for local
@@ -59,8 +67,16 @@ config:
   # Container listen port (LATHE_PORT). The server binds 0.0.0.0 in-container.
   port: 4242
   # Request header carrying the authenticated username for per-user progress
-  # (LATHE_USER_HEADER). The ingress auth (below) must inject this same header.
+  # (LATHE_USER_HEADER). The auth layer must inject this same header.
   userHeader: X-Forwarded-User
+  # Whether the server should trust config.userHeader on inbound requests.
+  # Empty = auto: trusted only when a trusted layer sets it (ingress basic auth
+  # with auth.basic.forwardUser=true). Set true ONLY if your auth layer injects
+  # this header AND strips any client-supplied copy (e.g. oauth2-proxy with
+  # auth-response-headers). When untrusted the server ignores the header
+  # (LATHE_USER_HEADER=""), so everyone shares the "default" progress bucket and
+  # an authenticated user cannot spoof the header to reach another's progress.
+  trustUserHeader: ""
 
 # --- Tutorials: the library the server serves (read-only) --------------------
 tutorials:
@@ -171,13 +187,15 @@ ingress:
       username: ""
       password: ""
       realm: "Lathe"
-      # Forward the authenticated username into config.userHeader so each user
-      # gets their own progress. This needs an nginx configuration-snippet, which
-      # many controllers DISABLE by default (allow-snippet-annotations=false).
-      # Leave false for single-user (inline) auth — one user shares the "default"
-      # bucket, which is correct and works on any controller. Enable only for
-      # multi-user htpasswd on a controller that permits snippets; otherwise use
-      # auth.type=custom (external auth) for per-user forwarding without snippets.
+      # Forward the authenticated username into config.userHeader (set to
+      # $remote_user, which also overrides any client-supplied copy — no
+      # spoofing) so each user gets their own progress. This needs an nginx
+      # configuration-snippet, DISABLED by default on many controllers
+      # (allow-snippet-annotations=false). Leave false for single-user (inline)
+      # auth: the server ignores the header and everyone shares the "default"
+      # bucket — works on any controller. Enable for multi-user htpasswd on a
+      # snippet-permitting controller; otherwise use auth.type=custom (external
+      # auth) with config.trustUserHeader=true for snippet-free per-user progress.
       forwardUser: false
 
     custom:

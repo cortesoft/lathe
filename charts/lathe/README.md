@@ -99,12 +99,22 @@ ingress:
   **disabled by default** on many controllers (`allow-snippet-annotations=false`).
   A single user doesn't need it (the `default` bucket is that user).
 - **custom** — bring your own via `auth.custom.annotations` (e.g. oauth2-proxy:
-  `auth-url` + `auth-response-headers: X-Forwarded-User`). This is the
-  snippet-free way to do **multi-user** per-user progress.
+  `auth-url` + `auth-response-headers: X-Forwarded-User`). The snippet-free way
+  to do **multi-user** per-user progress — set `config.trustUserHeader=true`
+  once your auth injects the header *and* strips client copies.
 
-Whatever injects the username must use the same header as `config.userHeader`
-(default `X-Forwarded-User`), and the ingress must **preserve the `Host`
-header** — the server gates progress saves with a same-origin check against it.
+### How the username header is trusted (no spoofing)
+
+The server only believes `config.userHeader` when the chart marks it trusted;
+otherwise it sets `LATHE_USER_HEADER=""` and **ignores** the header, so a logged-in
+user can't forge `X-Forwarded-User: someone-else`. It's trusted automatically for
+`basic` + `forwardUser=true` (the snippet sets it to `$remote_user`, overriding
+any client copy), or when you explicitly set `config.trustUserHeader=true` (do
+this for `custom` auth that injects the header **and** strips client copies). In
+every other case progress collapses to the shared `default` bucket — correct and
+safe for single-user. Whatever injects the username must use `config.userHeader`,
+and the ingress must **preserve the `Host` header** (the save endpoint uses a
+same-origin check against it).
 
 ## Security
 
@@ -123,6 +133,14 @@ header** — the server gates progress saves with a same-origin check against it
 helm lint ./charts/lathe
 helm template lathe ./charts/lathe -f my-values.yaml | kubectl apply --dry-run=server -f -
 ```
+
+## Scaling
+
+The default update `strategy` is `Recreate` because the default progress PVC is
+`ReadWriteOnce` and a rolling update's surge Pod can't co-mount it. To run
+`replicaCount>1` (or use `RollingUpdate`), back progress — and any shared
+tutorials PVC — with `ReadWriteMany` storage; the chart errors otherwise. Each
+git-sync + emptyDir Pod keeps its own tutorials copy, so that scales without RWX.
 
 ## Limitations
 

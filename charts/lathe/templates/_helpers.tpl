@@ -59,6 +59,26 @@ The git-sync symlink name. git-sync exposes the current worktree at
 {{- define "lathe.gitSyncLink" -}}current{{- end }}
 
 {{/*
+Whether the server should trust config.userHeader on inbound requests ("true"
+or "false"). Explicit config.trustUserHeader wins; otherwise it's trusted only
+when a trusted layer sets it (nginx basic auth with forwardUser=true). Untrusted
+means the chart sets LATHE_USER_HEADER="" so the server ignores the header and a
+client cannot spoof another user's progress.
+*/}}
+{{- define "lathe.trustUserHeader" -}}
+{{- $t := toString .Values.config.trustUserHeader -}}
+{{- if eq $t "true" -}}
+true
+{{- else if eq $t "false" -}}
+false
+{{- else if and .Values.ingress.enabled (eq .Values.ingress.auth.type "basic") .Values.ingress.auth.basic.forwardUser -}}
+true
+{{- else -}}
+false
+{{- end -}}
+{{- end }}
+
+{{/*
 LATHE_TUTORIALS_DIR — where the server reads tutorials.
   - git-sync:  <mountPath>/<link>[/<gitSync.subPath>]
   - otherwise: <mountPath>[/<tutorials.subPath>]
