@@ -1,0 +1,202 @@
+# Default values for the Lathe server.
+# Lathe serves a stored tutorial library; generation always happens in your
+# coding-agent session, so this chart only runs the (offline, static) web server.
+
+replicaCount: 1
+
+image:
+  # Build and push the image from the repo's Dockerfile to a registry your
+  # cluster can pull from, then set this. The default is a bare name for local
+  # testing (e.g. kind/minikube with a side-loaded image).
+  repository: lathe
+  # Defaults to .Chart.AppVersion when empty.
+  tag: ""
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+nameOverride: ""
+fullnameOverride: ""
+
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
+
+podAnnotations: {}
+podLabels: {}
+
+# Pod-level security context. fsGroup makes shared volumes (the git-sync writer
+# + the app reader, or a PVC) group-accessible to the container user (gid 10001).
+podSecurityContext:
+  runAsNonRoot: true
+  fsGroup: 10001
+
+# App container security context. The image runs as uid/gid 10001 and only ever
+# writes to the progress volume, so the root filesystem can be read-only.
+securityContext:
+  runAsUser: 10001
+  runAsGroup: 10001
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop: ["ALL"]
+
+resources: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}
+
+# Escape hatches for advanced setups.
+extraEnv: []
+extraVolumes: []
+extraVolumeMounts: []
+
+service:
+  type: ClusterIP
+  port: 80
+
+config:
+  # Container listen port (LATHE_PORT). The server binds 0.0.0.0 in-container.
+  port: 4242
+  # Request header carrying the authenticated username for per-user progress
+  # (LATHE_USER_HEADER). The ingress auth (below) must inject this same header.
+  userHeader: X-Forwarded-User
+
+# --- Tutorials: the library the server serves (read-only) --------------------
+tutorials:
+  # Where the tutorials volume mounts inside the container.
+  mountPath: /var/lib/lathe/library
+  # Mount the tutorials volume read-only in the app (recommended): the server
+  # then auto-disables its destructive delete endpoint and hides the button.
+  # The git-sync sidecar mounts the same volume read-write in its own container.
+  readOnly: true
+  # Sub-path under the volume that holds the tutorial directories, used ONLY when
+  # gitSync is disabled. Empty means the volume root is the tutorials dir. (When
+  # gitSync is enabled, tutorials.gitSync.subPath is used instead.)
+  subPath: ""
+
+  gitSync:
+    # Run a git-sync sidecar that clones/polls a repo holding your library.
+    enabled: false
+    # git URL (required when enabled). HTTPS or SSH.
+    repo: ""
+    # Branch / tag / SHA. Empty = the remote's default branch.
+    ref: ""
+    # Poll interval and shallow-clone depth (0 = full history).
+    period: 30s
+    depth: 1
+    # Sub-path of the tutorials within the synced repo. A committed ~/.lathe repo
+    # keeps them under "tutorials". Empty = the repo root is the tutorials dir.
+    subPath: tutorials
+    image:
+      repository: registry.k8s.io/git-sync/git-sync
+      tag: v4.4.0
+      pullPolicy: IfNotPresent
+    resources: {}
+    securityContext:
+      allowPrivilegeEscalation: false
+      capabilities:
+        drop: ["ALL"]
+    credentials:
+      # HTTPS auth — reference an existing secret, OR set username/password
+      # inline (a Secret named <release>-git is created for you). For a personal
+      # access token, username is the token's user and password is the token.
+      existingSecret: ""
+      usernameKey: username
+      passwordKey: password
+      username: ""
+      password: ""
+      ssh:
+        # SSH auth — provide a secret holding the private key (key: "ssh") and,
+        # when knownHosts is true, a "known_hosts" key.
+        enabled: false
+        existingSecret: ""
+        knownHosts: true
+
+  storage:
+    # emptyDir       ephemeral; git-sync re-populates on restart (usual with gitSync)
+    # pvc            create a PersistentVolumeClaim (<release>-tutorials)
+    # existingClaim  use a PVC you manage (e.g. populated out of band)
+    type: emptyDir
+    existingClaim: ""
+    pvc:
+      accessModes: ["ReadWriteOnce"]
+      size: 1Gi
+      storageClassName: ""
+      annotations: {}
+
+# --- Progress: per-user reading position (writable) --------------------------
+progress:
+  # When false, no progress volume is mounted and saving is off (the in-place
+  # default would land on the read-only tutorials mount).
+  enabled: true
+  mountPath: /var/lib/lathe/progress
+  storage:
+    # pvc | existingClaim | emptyDir   (emptyDir loses progress on restart)
+    type: pvc
+    existingClaim: ""
+    pvc:
+      accessModes: ["ReadWriteOnce"]
+      size: 1Gi
+      storageClassName: ""
+      annotations: {}
+
+# --- Ingress -----------------------------------------------------------------
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  hosts:
+    - host: lathe.local
+      paths:
+        - path: /
+          pathType: Prefix
+  tls: []
+
+  # Optional auth. The auth layer must inject config.userHeader with the
+  # authenticated username so the server can partition reading progress per user.
+  auth:
+    # none    no auth
+    # basic   nginx-ingress HTTP basic auth (htpasswd) + forwards the username
+    #         into config.userHeader (requires the nginx-ingress controller to
+    #         allow snippet annotations; see the chart README)
+    # custom  bring your own auth via annotations (e.g. oauth2-proxy external
+    #         auth). Set auth.custom.annotations and ensure it injects the header.
+    type: none
+
+    basic:
+      # Reference an existing htpasswd secret (Opaque, key "auth"), OR set a
+      # single username/password inline (a Secret <release>-basic-auth is made).
+      existingSecret: ""
+      username: ""
+      password: ""
+      realm: "Lathe"
+      # Forward the authenticated username into config.userHeader so each user
+      # gets their own progress. This needs an nginx configuration-snippet, which
+      # many controllers DISABLE by default (allow-snippet-annotations=false).
+      # Leave false for single-user (inline) auth — one user shares the "default"
+      # bucket, which is correct and works on any controller. Enable only for
+      # multi-user htpasswd on a controller that permits snippets; otherwise use
+      # auth.type=custom (external auth) for per-user forwarding without snippets.
+      forwardUser: false
+
+    custom:
+      annotations: {}
+
+livenessProbe:
+  httpGet:
+    path: /
+    port: http
+  initialDelaySeconds: 5
+  periodSeconds: 20
+  timeoutSeconds: 3
+  failureThreshold: 6
+
+readinessProbe:
+  httpGet:
+    path: /
+    port: http
+  initialDelaySeconds: 3
+  periodSeconds: 10
+  timeoutSeconds: 3
+  failureThreshold: 3

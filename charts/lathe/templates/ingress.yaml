@@ -1,0 +1,62 @@
+{{- if .Values.ingress.enabled -}}
+{{- $fullName := include "lathe.fullname" . -}}
+{{- $svcPort := .Values.service.port -}}
+{{- $auth := .Values.ingress.auth -}}
+{{- /* Start from the user's annotations, then layer managed auth on top. */ -}}
+{{- $annotations := deepCopy (.Values.ingress.annotations | default dict) -}}
+{{- if eq $auth.type "basic" -}}
+  {{- if and (not $auth.basic.existingSecret) (not $auth.basic.username) -}}
+    {{- fail "ingress.auth.type=basic requires either ingress.auth.basic.existingSecret or ingress.auth.basic.username" -}}
+  {{- end -}}
+  {{- $secretName := $auth.basic.existingSecret | default (printf "%s-basic-auth" $fullName) -}}
+  {{- $_ := set $annotations "nginx.ingress.kubernetes.io/auth-type" "basic" -}}
+  {{- $_ := set $annotations "nginx.ingress.kubernetes.io/auth-secret" $secretName -}}
+  {{- $_ := set $annotations "nginx.ingress.kubernetes.io/auth-realm" $auth.basic.realm -}}
+  {{- if $auth.basic.forwardUser -}}
+  {{- /* Forward the authenticated user so the server can save per-user progress.
+         proxy_set_header overrides any client-supplied value (no spoofing).
+         Requires the nginx-ingress controller to allow snippet annotations
+         (allow-snippet-annotations=true); off by default on many controllers. */ -}}
+  {{- $_ := set $annotations "nginx.ingress.kubernetes.io/configuration-snippet" (printf "proxy_set_header %s $remote_user;" .Values.config.userHeader) -}}
+  {{- end -}}
+{{- else if eq $auth.type "custom" -}}
+  {{- range $k, $v := ($auth.custom.annotations | default dict) -}}
+    {{- $_ := set $annotations $k $v -}}
+  {{- end -}}
+{{- else if ne $auth.type "none" -}}
+  {{- fail (printf "ingress.auth.type must be one of none|basic|custom, got %q" $auth.type) -}}
+{{- end -}}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ $fullName }}
+  labels:
+    {{- include "lathe.labels" . | nindent 4 }}
+  {{- with $annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- with .Values.ingress.className }}
+  ingressClassName: {{ . }}
+  {{- end }}
+  {{- with .Values.ingress.tls }}
+  tls:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  rules:
+    {{- range .Values.ingress.hosts }}
+    - host: {{ .host | quote }}
+      http:
+        paths:
+          {{- range .paths }}
+          - path: {{ .path }}
+            pathType: {{ .pathType }}
+            backend:
+              service:
+                name: {{ $fullName }}
+                port:
+                  number: {{ $svcPort }}
+          {{- end }}
+    {{- end }}
+{{- end }}

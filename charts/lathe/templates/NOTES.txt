@@ -1,0 +1,72 @@
+Lathe is deployed as {{ include "lathe.fullname" . }}.
+
+Reach it:
+{{- if .Values.ingress.enabled }}
+  {{- range .Values.ingress.hosts }}
+  http{{ if $.Values.ingress.tls }}s{{ end }}://{{ .host }}
+  {{- end }}
+{{- else if eq .Values.service.type "ClusterIP" }}
+  kubectl --namespace {{ .Release.Namespace }} port-forward svc/{{ include "lathe.fullname" . }} 8080:{{ .Values.service.port }}
+  # then open http://localhost:8080
+{{- else }}
+  kubectl --namespace {{ .Release.Namespace }} get svc {{ include "lathe.fullname" . }}
+{{- end }}
+
+Serving tutorials from: {{ include "lathe.tutorialsDir" . }}
+{{- if .Values.tutorials.gitSync.enabled }}
+  (git-synced from {{ .Values.tutorials.gitSync.repo }}{{ with .Values.tutorials.gitSync.ref }}, ref {{ . }}{{ end }})
+{{- else }}
+  (storage: {{ .Values.tutorials.storage.type }}{{ if eq .Values.tutorials.storage.type "existingClaim" }} {{ .Values.tutorials.storage.existingClaim }}{{ end }} — populate it out of band)
+{{- end }}
+
+Reading progress:
+{{- if .Values.progress.enabled }}
+  enabled, stored at {{ .Values.progress.mountPath }} (storage: {{ .Values.progress.storage.type }})
+  {{- if eq .Values.progress.storage.type "emptyDir" }}
+  WARNING: progress.storage.type=emptyDir — reading progress is lost on Pod restart.
+  {{- end }}
+{{- else }}
+  DISABLED (progress.enabled=false): no progress volume, so saving is off.
+{{- end }}
+
+{{- if not .Values.tutorials.readOnly }}
+
+NOTE: tutorials.readOnly=false — the destructive delete endpoint stays enabled.
+Keep it true unless you intend web deletes to mutate the tutorials volume.
+{{- end }}
+
+{{- if .Values.ingress.enabled }}
+{{- if eq .Values.ingress.auth.type "none" }}
+
+WARNING: the server is unauthenticated and the ingress has no auth
+(ingress.auth.type=none). Everyone shares the "default" progress bucket and,
+if tutorials.readOnly=false, anyone can delete tutorials. Add auth, or keep
+this behind a trusted network.
+{{- else if eq .Values.ingress.auth.type "basic" }}
+
+Auth: nginx basic auth.
+{{- if .Values.ingress.auth.basic.username }}
+A single-user htpasswd secret was created for user "{{ .Values.ingress.auth.basic.username }}";
+all progress is saved under the "default" bucket (correct for one user).
+{{- end }}
+{{- if .Values.ingress.auth.basic.forwardUser }}
+Per-user progress is ON: the username is forwarded as "{{ .Values.config.userHeader }}"
+via a configuration-snippet annotation. Your nginx-ingress controller MUST allow
+snippet annotations (allow-snippet-annotations=true) or the Ingress will be
+rejected. If it's disabled, set ingress.auth.basic.forwardUser=false (and use
+auth.type=custom / external auth for per-user forwarding without snippets).
+{{- else }}
+Per-user progress is OFF (ingress.auth.basic.forwardUser=false): everyone shares
+the "default" bucket. Fine for single-user. For multiple users, either enable
+forwardUser (needs snippet support) or use auth.type=custom (external auth).
+{{- end }}
+{{- else if eq .Values.ingress.auth.type "custom" }}
+
+Auth: custom. Ensure your auth layer injects the "{{ .Values.config.userHeader }}"
+header (matching config.userHeader) so per-user progress works, and that the
+upstream Host header is preserved (the save endpoint uses a same-origin check).
+{{- end }}
+{{- end }}
+
+Run `helm test {{ .Release.Name }}` is not configured; verify with:
+  kubectl --namespace {{ .Release.Namespace }} rollout status deploy/{{ include "lathe.fullname" . }}

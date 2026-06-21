@@ -139,7 +139,7 @@ Configuration is via flags or environment variables (env shown; flags are `--hos
 
 For a **git-synced library** (commit `~/.lathe`, push, and have a sidecar pull it), point `--tutorials-dir` / `$LATHE_TUTORIALS_DIR` straight at the synced content — the server doesn't need `~/.lathe` to exist, and since it re-reads the directory per request, content updates (including a git-sync symlink flip) are picked up live. Mount that content **read-only** so the delete endpoint auto-disables, and keep progress on its own writable volume (`$LATHE_PROGRESS_DIR`, outside the synced tree).
 
-A Helm chart for Kubernetes (read-only/git-synced tutorials volume + writable per-user progress volume, with ingress auth supplying the username header) is the planned next step.
+For Kubernetes, the [`charts/lathe`](charts/lathe) **Helm chart** wires all of this up: a git-sync sidecar (or an existing PVC) for the tutorials, a separate writable volume for per-user progress, and optional ingress auth supplying the username header. See its [README](charts/lathe/README.md).
 
 ## Why does this exist?
 
