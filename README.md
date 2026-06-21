@@ -133,10 +133,13 @@ Configuration is via flags or environment variables (env shown; flags are `--hos
 | --- | --- | --- |
 | `LATHE_HOST` | `127.0.0.1` (`0.0.0.0` in the image) | Bind address |
 | `LATHE_PORT` | `4242` | Listen port |
+| `LATHE_TUTORIALS_DIR` | `~/.lathe/tutorials` | Directory to serve tutorials from (point it at a git-synced mount to decouple from `~/.lathe`) |
 | `LATHE_PROGRESS_DIR` | _(in-place)_ (`/var/lib/lathe/progress` in the image) | Dedicated, per-user progress directory (kept outside `~/.lathe`) |
 | `LATHE_USER_HEADER` | `X-Forwarded-User` | Request header carrying the authenticated username |
 
-A Helm chart for Kubernetes (separate read-only tutorials volume + writable progress volume, with ingress auth supplying the username header) is the planned next step.
+For a **git-synced library** (commit `~/.lathe`, push, and have a sidecar pull it), point `--tutorials-dir` / `$LATHE_TUTORIALS_DIR` straight at the synced content — the server doesn't need `~/.lathe` to exist, and since it re-reads the directory per request, content updates (including a git-sync symlink flip) are picked up live. Mount that content **read-only** so the delete endpoint auto-disables, and keep progress on its own writable volume (`$LATHE_PROGRESS_DIR`, outside the synced tree).
+
+A Helm chart for Kubernetes (read-only/git-synced tutorials volume + writable per-user progress volume, with ingress auth supplying the username header) is the planned next step.
 
 ## Why does this exist?
 

@@ -1,6 +1,27 @@
 package cmd
 
-import "testing"
+import (
+	"path/filepath"
+	"testing"
+)
+
+func TestTutorialsSource(t *testing.T) {
+	// An explicit override is used verbatim (no directory creation).
+	if got, err := tutorialsSource("/explicit/dir"); err != nil || got != "/explicit/dir" {
+		t.Fatalf("tutorialsSource(override) = %q, %v; want /explicit/dir, nil", got, err)
+	}
+
+	// No override falls back to ~/.lathe/tutorials.
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	got, err := tutorialsSource("")
+	if err != nil {
+		t.Fatalf("tutorialsSource(\"\") error: %v", err)
+	}
+	if want := filepath.Join(home, ".lathe", "tutorials"); got != want {
+		t.Errorf("tutorialsSource(\"\") = %q, want %q", got, want)
+	}
+}
 
 func TestListenAddr(t *testing.T) {
 	cases := map[string]struct {

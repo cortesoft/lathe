@@ -21,20 +21,31 @@ const (
 )
 
 var (
-	servePort        int
-	serveHost        string
-	serveOpen        bool
-	serveProgressDir string
-	serveUserHeader  string
+	servePort         int
+	serveHost         string
+	serveOpen         bool
+	serveProgressDir  string
+	serveUserHeader   string
+	serveTutorialsDir string
 )
 
 var serveCmd = &cobra.Command{
 	Use:   "serve",
 	Short: "Start the tutorial web server and open the browser",
 	RunE: func(cmd *cobra.Command, args []string) error {
-		dir, err := config.TutorialsDir()
+		dir, err := tutorialsSource(serveTutorialsDir)
 		if err != nil {
 			return err
+		}
+		// An explicit tutorials dir (e.g. a git-synced mount in a container) may
+		// not exist yet at startup if a sidecar is still populating it — warn
+		// rather than fail, so the Pod can come up and serve once it appears.
+		if serveTutorialsDir != "" {
+			if info, statErr := os.Stat(dir); statErr != nil || !info.IsDir() {
+				_, _ = fmt.Fprintf(os.Stderr,
+					"warning: tutorials dir %q does not exist yet; it will be served once it appears "+
+						"(e.g. a git-sync sidecar populating it)\n", dir)
+			}
 		}
 		// A dedicated progress directory (typically a separate writable volume in
 		// a container, while the tutorials mount stays read-only) is created up
@@ -74,6 +85,18 @@ var serveCmd = &cobra.Command{
 		}
 		return http.ListenAndServe(listenAddr(serveHost, servePort), srv.Handler())
 	},
+}
+
+// tutorialsSource resolves where `serve` reads tutorials: the explicit override
+// (e.g. a git-synced mount, decoupling the server from the ~/.lathe layout) when
+// set, otherwise the default ~/.lathe/tutorials. Only the override path skips
+// the directory creation config.TutorialsDir() does, since an external mount is
+// managed (and may be read-only).
+func tutorialsSource(override string) (string, error) {
+	if override != "" {
+		return override, nil
+	}
+	return config.TutorialsDir()
 }
 
 // listenAddr is the host:port the server binds to. net.JoinHostPort brackets an
@@ -151,6 +174,8 @@ func init() {
 	serveCmd.Flags().IntVar(&servePort, "port", envDefaultPort(), "port to listen on (overrides $LATHE_PORT)")
 	serveCmd.Flags().StringVar(&serveHost, "host", envDefaultHost(), "address to bind; use 0.0.0.0 to serve externally (overrides $LATHE_HOST)")
 	serveCmd.Flags().BoolVar(&serveOpen, "open", true, "open the tutorial list in a browser on start")
+	serveCmd.Flags().StringVar(&serveTutorialsDir, "tutorials-dir", envOr("LATHE_TUTORIALS_DIR", ""),
+		"serve tutorials from this directory instead of ~/.lathe/tutorials (overrides $LATHE_TUTORIALS_DIR)")
 	serveCmd.Flags().StringVar(&serveProgressDir, "progress-dir", envOr("LATHE_PROGRESS_DIR", ""),
 		"store reading progress under this directory instead of in-place, partitioned per user (overrides $LATHE_PROGRESS_DIR)")
 	serveCmd.Flags().StringVar(&serveUserHeader, "user-header", envOr("LATHE_USER_HEADER", serve.DefaultUserHeader),
