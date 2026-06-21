@@ -27,6 +27,22 @@ It supports:
    ```
 2. Set `image.repository` / `image.tag` accordingly.
 
+### Publishing image + chart together
+
+`scripts/release.sh` builds/pushes the image and packages/pushes the chart to an
+OCI registry, keeping them at non-colliding paths
+(`<root>/<image>` and `<root>/<chart-subpath>/lathe`):
+
+```bash
+# registry root by arg or $LATHE_REGISTRY; version by arg or $LATHE_VERSION
+# (defaults to the chart's appVersion). Run --help for all options.
+scripts/release.sh harbor.example.com/lathe 0.1.0
+```
+
+It builds multi-arch by default, stamps the image version, and prints the
+matching `helm install` command. `--no-push` builds locally; `--image-only` /
+`--chart-only` do one half.
+
 ## Quick start
 
 ```bash
