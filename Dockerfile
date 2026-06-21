@@ -41,8 +41,8 @@ FROM alpine:3.21
 ENV HOME=/home/lathe
 RUN addgroup -g 10001 -S lathe \
  && adduser -u 10001 -S -G lathe -h "${HOME}" lathe \
- && mkdir -p "${HOME}/.lathe/tutorials" "${HOME}/.lathe/progress" \
- && chown -R lathe:lathe "${HOME}/.lathe"
+ && mkdir -p "${HOME}/.lathe/tutorials" /var/lib/lathe/progress \
+ && chown -R lathe:lathe "${HOME}/.lathe" /var/lib/lathe
 
 COPY --from=build /out/lathe /usr/local/bin/lathe
 
@@ -50,13 +50,17 @@ COPY --from=build /out/lathe /usr/local/bin/lathe
 #   LATHE_HOST=0.0.0.0       bind all interfaces (loopback would be unreachable
 #                            from outside the container)
 #   LATHE_PROGRESS_DIR=...    persist reading progress on a dedicated, writable
-#                            volume so the tutorials mount can stay read-only
+#                            volume. Deliberately OUTSIDE ~/.lathe so the whole
+#                            ~/.lathe (tutorials + voices) can be one read-only
+#                            mount — e.g. a git-synced library — with no nested
+#                            RW volume and nothing for a git-sync sidecar to
+#                            clobber.
 #   LATHE_USER_HEADER=...     per-user progress keys off this request header,
 #                            which an ingress auth proxy sets (oauth2-proxy /
 #                            nginx-ingress emit X-Forwarded-User by default)
 ENV LATHE_HOST=0.0.0.0 \
     LATHE_PORT=4242 \
-    LATHE_PROGRESS_DIR=/home/lathe/.lathe/progress \
+    LATHE_PROGRESS_DIR=/var/lib/lathe/progress \
     LATHE_USER_HEADER=X-Forwarded-User
 
 EXPOSE 4242
@@ -67,9 +71,9 @@ EXPOSE 4242
 # bind-mount or a Kubernetes PVC does NOT — chown it to 10001:10001, or set the
 # Pod's fsGroup: 10001. If it isn't writable, progress saving is disabled and the
 # server logs a warning at startup. Tutorials are intentionally NOT a VOLUME:
-# mount them read-only at run time, or bake them into a derived image
-# (FROM this image; COPY your-tutorials /home/lathe/.lathe/tutorials).
-VOLUME ["/home/lathe/.lathe/progress"]
+# mount them read-only at run time (under ~/.lathe), or bake them into a derived
+# image (FROM this image; COPY your-tutorials /home/lathe/.lathe/tutorials).
+VOLUME ["/var/lib/lathe/progress"]
 
 USER lathe
 WORKDIR /home/lathe
