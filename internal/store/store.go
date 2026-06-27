@@ -170,6 +170,76 @@ func Delete(slug string) error {
 	return os.RemoveAll(target)
 }
 
+// ListSlugs returns the slugs of all stored tutorials — directories under
+// ~/.lathe/tutorials that hold a readable metadata.json — sorted. Directories
+// without valid metadata are skipped (mirroring how `lathe list` and the web
+// list enumerate), so partial/foreign dirs don't surface as tutorials.
+func ListSlugs() ([]string, error) {
+	tutorialsDir, err := config.TutorialsDir()
+	if err != nil {
+		return nil, err
+	}
+	entries, err := os.ReadDir(tutorialsDir)
+	if err != nil {
+		return nil, err
+	}
+	var slugs []string
+	for _, e := range entries {
+		if !e.IsDir() {
+			continue
+		}
+		if _, err := ReadMetadata(filepath.Join(tutorialsDir, e.Name())); err != nil {
+			continue
+		}
+		slugs = append(slugs, e.Name())
+	}
+	sort.Strings(slugs)
+	return slugs, nil
+}
+
+// CopyOut copies a stored tutorial's directory to <destTutorialsDir>/<slug>,
+// replacing any existing copy there (a clean replace, so stale parts from a
+// previous copy don't linger). The reader-progress sidecar (progress.json) is
+// deliberately not copied — it's per-user state, not tutorial content, the same
+// reason Store drops it. The caller owns any overwrite confirmation; CopyOut
+// always replaces.
+func CopyOut(slug, destTutorialsDir string) error {
+	if slug == "" || slug == "." || slug == ".." || strings.ContainsAny(slug, `/\`) {
+		return fmt.Errorf("invalid slug: %q", slug)
+	}
+	tutorialsDir, err := config.TutorialsDir()
+	if err != nil {
+		return err
+	}
+	src := filepath.Join(tutorialsDir, slug)
+	if !strings.HasPrefix(src, tutorialsDir+string(filepath.Separator)) {
+		return fmt.Errorf("invalid slug: %q", slug)
+	}
+	info, err := os.Stat(src)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return fmt.Errorf("tutorial %q not found", slug)
+		}
+		return err
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("not a tutorial directory: %q", slug)
+	}
+
+	dest := filepath.Join(destTutorialsDir, slug)
+	if err := os.RemoveAll(dest); err != nil {
+		return fmt.Errorf("clear destination: %w", err)
+	}
+	if err := copyDir(src, dest); err != nil {
+		return fmt.Errorf("copy tutorial: %w", err)
+	}
+	// Don't publish per-user reader state into the destination repo.
+	if err := os.Remove(filepath.Join(dest, "progress.json")); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("drop progress sidecar: %w", err)
+	}
+	return nil
+}
+
 // NormalizeTags cleans a tag list: trims surrounding whitespace, lowercases,
 // drops empties, and removes duplicates while preserving first-seen order.
 // Returns nil for an all-empty input so it stays omitempty in metadata.json.
