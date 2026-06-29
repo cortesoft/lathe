@@ -119,6 +119,10 @@ func writeProgressResult(w http.ResponseWriter, p *store.Progress) {
 // dedicated progress dir is configured. In legacy in-place mode it's a no-op —
 // ReadMetadata already loaded the single in-tutorial progress.json.
 func (s *Server) attachProgress(tut *store.Tutorial, tutDir, slug string, r *http.Request) {
+	if !s.progressEnabled {
+		tut.Progress = nil // off: never display a saved position
+		return
+	}
 	if s.progressDir == "" {
 		return
 	}

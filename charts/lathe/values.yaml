@@ -143,8 +143,9 @@ tutorials:
 
 # --- Progress: per-user reading position (writable) --------------------------
 progress:
-  # When false, no progress volume is mounted and saving is off (the in-place
-  # default would land on the read-only tutorials mount).
+  # When false, progress is turned fully OFF (sets LATHE_PROGRESS=false): no save
+  # UI, no saving, no saved-position display — regardless of whether the tutorials
+  # mount happens to be writable. No progress volume is mounted.
   enabled: true
   mountPath: /var/lib/lathe/progress
   storage:

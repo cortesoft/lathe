@@ -134,6 +134,7 @@ Configuration is via flags or environment variables (env shown; flags are `--hos
 | `LATHE_HOST` | `127.0.0.1` (`0.0.0.0` in the image) | Bind address |
 | `LATHE_PORT` | `4242` | Listen port |
 | `LATHE_TUTORIALS_DIR` | `~/.lathe/tutorials` | Directory to serve tutorials from (point it at a git-synced mount to decouple from `~/.lathe`) |
+| `LATHE_PROGRESS` | `true` | Set `false` (or `--progress=false`) to disable reading-progress saving entirely |
 | `LATHE_PROGRESS_DIR` | _(in-place)_ (`/var/lib/lathe/progress` in the image) | Dedicated, per-user progress directory (kept outside `~/.lathe`) |
 | `LATHE_USER_HEADER` | `X-Forwarded-User` | Request header carrying the authenticated username |
 

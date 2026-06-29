@@ -87,6 +87,11 @@ spec:
             {{- if .Values.progress.enabled }}
             - name: LATHE_PROGRESS_DIR
               value: {{ .Values.progress.mountPath | quote }}
+            {{- else }}
+            # Turn the feature fully off — without this the server would fall back
+            # to writable in-place progress whenever the tutorials mount is writable.
+            - name: LATHE_PROGRESS
+              value: "false"
             {{- end }}
             # Trust the username header only when a trusted layer sets it;
             # otherwise blank it so the server ignores any client-supplied copy

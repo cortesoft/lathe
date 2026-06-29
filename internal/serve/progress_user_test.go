@@ -156,6 +156,46 @@ func TestInPlaceReadOnlyDisablesProgressSaving(t *testing.T) {
 	}
 }
 
+// TestProgressDisabledEvenOnWritableTutorials pins the fix for the chart's
+// progress.enabled=false: with progress off, there's no save UI, no write, and
+// no saved-position display — even though the tutorials dir is writable (which
+// would otherwise enable in-place progress).
+func TestProgressDisabledEvenOnWritableTutorials(t *testing.T) {
+	dir := t.TempDir() // writable: in-place progress would normally be on here
+	makeTestTutorial(t, dir, "series", true)
+	// A pre-existing in-place progress that would otherwise display + be updatable.
+	if err := store.WriteProgress(filepath.Join(dir, "series"), &store.Progress{Part: "part-01.md", Ratio: 0.5}); err != nil {
+		t.Fatal(err)
+	}
+
+	srv := serve.NewServer(dir, serve.WithProgress(false))
+
+	page := getPage(t, srv, "/series/part-01.md", "")
+	if strings.Contains(page, `id="saveProgressButton"`) {
+		t.Error("save button must be hidden when progress is disabled")
+	}
+	if strings.Contains(page, `data-saved-progress="0.5"`) {
+		t.Error("disabled progress must not display a saved position")
+	}
+
+	// The endpoint no-ops (benign 200) and writes nothing.
+	if w := postProgress(t, srv, "/-/progress/series/part-01.md", "", `{"ratio":0.9}`); w.Code != http.StatusOK {
+		t.Fatalf("disabled progress POST = %d, want benign 200; body=%s", w.Code, w.Body.String())
+	}
+	prog, err := store.ReadProgress(filepath.Join(dir, "series"))
+	if err != nil {
+		t.Fatalf("read progress: %v", err)
+	}
+	if prog.Ratio != 0.5 {
+		t.Errorf("disabled progress must not write; ratio=%v, want 0.5 (unchanged)", prog.Ratio)
+	}
+
+	// The list card shows no progress either.
+	if card := tutorialCard(t, getPage(t, srv, "/", ""), "series"); strings.Contains(card, "tutorial-progress") {
+		t.Error("disabled progress must not show on the list card")
+	}
+}
+
 // TestProgressSameOriginAtRealHostname guards the CSRF check against regressing
 // to a loopback-only allowlist: behind an ingress the page is served at a real
 // hostname, so a same-origin save POST carries that Origin + Host and must be

@@ -63,9 +63,16 @@ type Server struct {
 	// userHeader is the request header carrying the authenticated username for
 	// per-user progress; empty disables the lookup (everyone is defaultUser).
 	userHeader string
+	// progressEnabled gates the whole reading-progress feature. When false,
+	// progress is never saved OR displayed, regardless of where it would be
+	// stored — distinct from "the store isn't writable". A deployment uses this
+	// to turn progress fully off (otherwise, with no dedicated dir, it would fall
+	// back to writable in-place storage in the tutorials dir).
+	progressEnabled bool
 	// progressWritable reports whether progress can be persisted: the tutorials
-	// dir for in-place mode, or progressDir for dedicated mode. When false, the
-	// save-progress UI is hidden and the endpoint no-ops cleanly.
+	// dir for in-place mode, or progressDir for dedicated mode (and always false
+	// when progressEnabled is false). When false, the save-progress UI is hidden
+	// and the endpoint no-ops cleanly.
 	progressWritable bool
 	layoutTmpl       *template.Template
 	listTmpl         *template.Template
@@ -88,6 +95,13 @@ func WithProgressDir(dir string) Option {
 // An empty header keeps everyone in the defaultUser bucket.
 func WithUserHeader(header string) Option {
 	return func(s *Server) { s.userHeader = strings.TrimSpace(header) }
+}
+
+// WithProgress turns the reading-progress feature on or off. Off means no save
+// UI, no saving, and no saved-position display — even when the tutorials dir is
+// writable (which would otherwise enable in-place progress).
+func WithProgress(enabled bool) Option {
+	return func(s *Server) { s.progressEnabled = enabled }
 }
 
 // dirWritable reports whether new files can be created in dir. Used once at
@@ -120,22 +134,26 @@ func NewServer(tutorialsDir string, opts ...Option) *Server {
 		panic(fmt.Sprintf("lathe: failed to build syntax-highlight CSS: %v", err))
 	}
 	s := &Server{
-		tutorialsDir: tutorialsDir,
-		userHeader:   DefaultUserHeader,
-		layoutTmpl:   layoutTmpl,
-		listTmpl:     listTmpl,
-		highlightCSS: css,
-		designCSS:    template.CSS(stylesCSS),
+		tutorialsDir:    tutorialsDir,
+		userHeader:      DefaultUserHeader,
+		progressEnabled: true,
+		layoutTmpl:      layoutTmpl,
+		listTmpl:        listTmpl,
+		highlightCSS:    css,
+		designCSS:       template.CSS(stylesCSS),
 	}
 	for _, o := range opts {
 		o(s)
 	}
 	s.readOnly = !dirWritable(tutorialsDir)
-	// Progress is writable when its backing location is: the dedicated volume in
-	// dedicated mode, otherwise the tutorials dir itself.
-	if s.progressDir != "" {
+	// Progress is writable when the feature is on AND its backing location is:
+	// the dedicated volume in dedicated mode, otherwise the tutorials dir itself.
+	switch {
+	case !s.progressEnabled:
+		s.progressWritable = false
+	case s.progressDir != "":
 		s.progressWritable = dirWritable(s.progressDir)
-	} else {
+	default:
 		s.progressWritable = !s.readOnly
 	}
 	return s
@@ -238,10 +256,14 @@ func (s *Server) handleList(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			continue
 		}
-		// In dedicated mode the progress sidecar isn't in the tutorial dir, so
-		// load this reader's progress from the configured store and let it stand
-		// in for whatever ReadMetadata found (or didn't) in-place.
-		if s.progressDir != "" {
+		// When progress is off, don't display any saved position (ReadMetadata
+		// may have loaded an in-place one). In dedicated mode the sidecar isn't in
+		// the tutorial dir, so load this reader's progress from the configured
+		// store, standing in for whatever ReadMetadata found (or didn't) in-place.
+		switch {
+		case !s.progressEnabled:
+			tut.Progress = nil
+		case s.progressDir != "":
 			tut.Progress = s.readProgress(tutDir, e.Name(), user)
 		}
 		tutorials = append(tutorials, tut)

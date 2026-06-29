@@ -24,6 +24,7 @@ var (
 	servePort         int
 	serveHost         string
 	serveOpen         bool
+	serveProgress     bool
 	serveProgressDir  string
 	serveUserHeader   string
 	serveTutorialsDir string
@@ -56,6 +57,7 @@ var serveCmd = &cobra.Command{
 			}
 		}
 		srv := serve.NewServer(dir,
+			serve.WithProgress(serveProgress),
 			serve.WithProgressDir(serveProgressDir),
 			serve.WithUserHeader(serveUserHeader),
 		)
@@ -144,6 +146,18 @@ func envDefaultHost() string {
 	return envOr("LATHE_HOST", defaultServeHost)
 }
 
+// envBoolDefault parses a boolean environment variable (strconv.ParseBool
+// semantics: 1/t/true/0/f/false), falling back to the given default when unset
+// or unparseable.
+func envBoolDefault(key string, fallback bool) bool {
+	if v := strings.TrimSpace(os.Getenv(key)); v != "" {
+		if b, err := strconv.ParseBool(v); err == nil {
+			return b
+		}
+	}
+	return fallback
+}
+
 // envDefaultPort resolves the default --port value from $LATHE_PORT, falling
 // back to defaultServePort when unset or invalid.
 func envDefaultPort() int {
@@ -174,6 +188,8 @@ func init() {
 	serveCmd.Flags().IntVar(&servePort, "port", envDefaultPort(), "port to listen on (overrides $LATHE_PORT)")
 	serveCmd.Flags().StringVar(&serveHost, "host", envDefaultHost(), "address to bind; use 0.0.0.0 to serve externally (overrides $LATHE_HOST)")
 	serveCmd.Flags().BoolVar(&serveOpen, "open", true, "open the tutorial list in a browser on start")
+	serveCmd.Flags().BoolVar(&serveProgress, "progress", envBoolDefault("LATHE_PROGRESS", true),
+		"save reading progress; set --progress=false (or $LATHE_PROGRESS=false) to disable it entirely (overrides $LATHE_PROGRESS)")
 	serveCmd.Flags().StringVar(&serveTutorialsDir, "tutorials-dir", envOr("LATHE_TUTORIALS_DIR", ""),
 		"serve tutorials from this directory instead of ~/.lathe/tutorials (overrides $LATHE_TUTORIALS_DIR)")
 	serveCmd.Flags().StringVar(&serveProgressDir, "progress-dir", envOr("LATHE_PROGRESS_DIR", ""),

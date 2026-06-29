@@ -87,6 +87,32 @@ func TestEnvDefaultHost(t *testing.T) {
 	}
 }
 
+func TestEnvBoolDefault(t *testing.T) {
+	t.Setenv("LATHE_PROGRESS", "")
+	if got := envBoolDefault("LATHE_PROGRESS", true); !got {
+		t.Error("empty env should return the fallback (true)")
+	}
+	if got := envBoolDefault("LATHE_PROGRESS", false); got {
+		t.Error("empty env should return the fallback (false)")
+	}
+	for _, falsey := range []string{"false", "0", "f", "FALSE"} {
+		t.Setenv("LATHE_PROGRESS", falsey)
+		if envBoolDefault("LATHE_PROGRESS", true) {
+			t.Errorf("env %q should parse to false", falsey)
+		}
+	}
+	for _, truthy := range []string{"true", "1", "t", "TRUE"} {
+		t.Setenv("LATHE_PROGRESS", truthy)
+		if !envBoolDefault("LATHE_PROGRESS", false) {
+			t.Errorf("env %q should parse to true", truthy)
+		}
+	}
+	t.Setenv("LATHE_PROGRESS", "garbage")
+	if !envBoolDefault("LATHE_PROGRESS", true) {
+		t.Error("unparseable env should return the fallback")
+	}
+}
+
 func TestEnvDefaultPort(t *testing.T) {
 	t.Setenv("LATHE_PORT", "")
 	if got := envDefaultPort(); got != defaultServePort {
