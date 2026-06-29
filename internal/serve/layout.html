@@ -145,13 +145,13 @@
 </div>
 <div id="sidebarBackdrop"></div>
 <div id="floatingActions">
-  <button type="button" id="saveProgressButton" class="btn btn-ghost btn-pill progress-button" data-progress-save>Save progress</button>
+  {{if .ProgressSaving}}<button type="button" id="saveProgressButton" class="btn btn-ghost btn-pill progress-button" data-progress-save>Save progress</button>{{end}}
   <button type="button" id="askButton" class="btn btn-primary btn-pill" data-ask-open aria-label="Ask a question about this tutorial">Ask</button>
 </div>
 <p id="progressStatus" class="progress-status" aria-live="polite"></p>
 <div id="bottomDock">
   {{template "themeToggle" .}}
-  <button type="button" class="btn btn-ghost btn-sm progress-button" data-progress-save>Save progress</button>
+  {{if .ProgressSaving}}<button type="button" class="btn btn-ghost btn-sm progress-button" data-progress-save>Save progress</button>{{end}}
   <button type="button" id="dockAsk" class="btn btn-primary btn-pill" data-ask-open aria-label="Ask a question about this tutorial">Ask</button>
 </div>
 <aside id="askDrawer" data-slug="{{.Tutorial.Slug}}" data-part="{{.CurrentPart}}" aria-hidden="true">

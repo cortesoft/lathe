@@ -108,6 +108,39 @@ point your coding agent at a local OpenAI-compatible endpoint (e.g. [Ollama](htt
 the local "thinking" model you can run, the better the tutorials — these are research-
 and explanation-heavy tasks, not mechanical edits.
 
+## Run with Docker
+
+Generation always happens in your interactive coding-agent session — but once tutorials are stored, the **server** is just a static, offline web app, which makes it easy to package and serve anywhere. The included `Dockerfile` builds a small, non-root image that serves a directory of tutorials over the network.
+
+```bash
+docker build -t lathe .
+
+docker run --rm -p 4242:4242 \
+  -v "$HOME/.lathe/tutorials:/home/lathe/.lathe/tutorials:ro" \
+  lathe
+```
+
+Then open `http://localhost:4242`. Notes:
+
+- **The server binds `0.0.0.0` in the container** (it has to, to be reachable from outside it). The bare `lathe serve` binary still binds loopback only; external binding is opt-in via `--host` / `$LATHE_HOST` and prints a warning, because the server is unauthenticated and — when the tutorials mount is writable — exposes a destructive delete endpoint.
+- **Mount your tutorials read-only** (`:ro`, as above). Lathe detects the read-only mount and disables the delete endpoint and its button automatically. (You can also bake tutorials into a derived image: `FROM lathe` then `COPY my-tutorials /home/lathe/.lathe/tutorials`.)
+- **Reading progress still persists**, to a *separate* writable volume (`/var/lib/lathe/progress` by default — deliberately **outside `~/.lathe`** so the whole tutorials library can be one read-only mount, e.g. a git-synced repo, with nothing nested inside it for a sync sidecar to clobber). It never needs write access to the read-only tutorials. Add `-v lathe-progress:/var/lib/lathe/progress` to keep it across restarts. The container runs as **uid/gid `10001`**, so that volume must be writable by it: a fresh Docker *named* volume is (it inherits the image's ownership), but a **host bind-mount or a Kubernetes PVC is not** — `chown 10001:10001` the host dir, or set the Pod's `securityContext.fsGroup: 10001`. If progress turns out not to be writable, the server logs a warning at startup and simply hides the save UI (serving still works).
+- **Per-user progress.** Progress is partitioned by the `X-Forwarded-User` request header (configurable via `--user-header` / `$LATHE_USER_HEADER`), which ingress auth proxies like oauth2-proxy / nginx-ingress set — so each authenticated reader gets their own position. With no such header (e.g. plain local use), everyone shares a `default` bucket. Saving uses a same-origin check, so the ingress must **preserve the `Host` header** (nginx-ingress / oauth2-proxy do by default) for saves to be accepted at your external hostname.
+
+Configuration is via flags or environment variables (env shown; flags are `--host`, `--port`, `--progress-dir`, `--user-header`, `--open`):
+
+| Env var | Default | Purpose |
+| --- | --- | --- |
+| `LATHE_HOST` | `127.0.0.1` (`0.0.0.0` in the image) | Bind address |
+| `LATHE_PORT` | `4242` | Listen port |
+| `LATHE_TUTORIALS_DIR` | `~/.lathe/tutorials` | Directory to serve tutorials from (point it at a git-synced mount to decouple from `~/.lathe`) |
+| `LATHE_PROGRESS` | `true` | Set `false` (or `--progress=false`) to disable reading-progress saving entirely |
+| `LATHE_PROGRESS_DIR` | _(in-place)_ (`/var/lib/lathe/progress` in the image) | Dedicated, per-user progress directory (kept outside `~/.lathe`) |
+| `LATHE_USER_HEADER` | `X-Forwarded-User` | Request header carrying the authenticated username |
+
+For a **git-synced library**, keep a git repo with your tutorials under `tutorials/` and have a sidecar pull it. `lathe copy <repo> --tutorial <slug> --push` copies a stored tutorial (or `--all`) into that repo's `tutorials/` dir and pushes it — the local counterpart to the sidecar. Then point `--tutorials-dir` / `$LATHE_TUTORIALS_DIR` straight at the synced content — the server doesn't need `~/.lathe` to exist, and since it re-reads the directory per request, content updates (including a git-sync symlink flip) are picked up live. Mount that content **read-only** so the delete endpoint auto-disables, and keep progress on its own writable volume (`$LATHE_PROGRESS_DIR`, outside the synced tree).
+
+For Kubernetes, the [`charts/lathe`](charts/lathe) **Helm chart** wires all of this up: a git-sync sidecar (or an existing PVC) for the tutorials, a separate writable volume for per-user progress, and optional ingress auth supplying the username header. See its [README](charts/lathe/README.md).
 
 ## Why does this exist?
 

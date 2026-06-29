@@ -70,9 +70,9 @@
     </div>
     <div class="tutorial-actions">
       {{template "badge" .Status}}
-      <form method="POST" action="/-/delete/{{.Slug}}" class="delete-form" data-tutorial-title="{{.Title}}">
+      {{if not $.ReadOnly}}<form method="POST" action="/-/delete/{{.Slug}}" class="delete-form" data-tutorial-title="{{.Title}}">
         <button type="submit" class="delete-btn" aria-label="Delete tutorial" title="Delete tutorial">×</button>
-      </form>
+      </form>{{end}}
     </div>
   </div>
 {{end}}

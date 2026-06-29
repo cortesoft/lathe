@@ -1,0 +1,21 @@
+{{- if eq .Values.tutorials.storage.type "pvc" }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "lathe.fullname" . }}-tutorials
+  labels:
+    {{- include "lathe.labels" . | nindent 4 }}
+  {{- with .Values.tutorials.storage.pvc.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  accessModes:
+    {{- toYaml .Values.tutorials.storage.pvc.accessModes | nindent 4 }}
+  resources:
+    requests:
+      storage: {{ .Values.tutorials.storage.pvc.size }}
+  {{- with .Values.tutorials.storage.pvc.storageClassName }}
+  storageClassName: {{ . | quote }}
+  {{- end }}
+{{- end }}

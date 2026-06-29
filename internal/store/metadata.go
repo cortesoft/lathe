@@ -134,15 +134,33 @@ func WriteMetadata(tutorialDir string, t *Tutorial) error {
 }
 
 func ReadProgress(tutorialDir string) (*Progress, error) {
+	return ReadProgressAt(filepath.Join(tutorialDir, "progress.json"))
+}
+
+// ReadProgressAt reads a progress sidecar from an explicit path. It's the basis
+// for progress stored outside the tutorial directory — a dedicated, per-user
+// progress volume — where the legacy in-tutorial layout doesn't apply.
+func ReadProgressAt(path string) (*Progress, error) {
 	var progress Progress
-	if err := readJSONFile(filepath.Join(tutorialDir, "progress.json"), &progress); err != nil {
+	if err := readJSONFile(path, &progress); err != nil {
 		return nil, err
 	}
 	return &progress, nil
 }
 
 func WriteProgress(tutorialDir string, progress *Progress) error {
-	return writeJSONFile(filepath.Join(tutorialDir, "progress.json"), progress)
+	return WriteProgressAt(filepath.Join(tutorialDir, "progress.json"), progress)
+}
+
+// WriteProgressAt writes a progress sidecar to an explicit path, creating any
+// missing parent directories first (so a per-user subdirectory on a dedicated
+// progress volume is materialized on demand). The write itself is atomic — see
+// writeJSONFile.
+func WriteProgressAt(path string, progress *Progress) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+		return err
+	}
+	return writeJSONFile(path, progress)
 }
 
 func ReadVerifyResult(tutorialDir string) (*VerifyResult, error) {

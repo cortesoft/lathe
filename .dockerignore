@@ -1,0 +1,19 @@
+# Keep the build context small and the layer cache stable. Only Go sources and
+# the embedded assets (internal/serve/static, *.html, internal/{skills,voice}/data)
+# are needed to build — those live under internal/ and are NOT excluded here.
+
+.git
+.github
+.claude
+charts
+docs
+dist
+
+# The gitignored binary built at the repo root.
+/lathe
+
+# Local/editor cruft
+*.log
+.DS_Store
+Dockerfile
+.dockerignore

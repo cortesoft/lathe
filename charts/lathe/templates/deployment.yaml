@@ -1,0 +1,181 @@
+{{- /* A single ReadWriteOnce volume can't be shared across pods, so >1 replica
+       needs ReadWriteMany progress (and tutorials) storage. Fail early with a
+       clear message rather than a silent Multi-Attach stall. */ -}}
+{{- if gt (int .Values.replicaCount) 1 }}
+{{- if and .Values.progress.enabled (eq .Values.progress.storage.type "pvc") (has "ReadWriteOnce" .Values.progress.storage.pvc.accessModes) (not (has "ReadWriteMany" .Values.progress.storage.pvc.accessModes)) }}
+{{- fail "replicaCount>1 requires ReadWriteMany progress storage: a ReadWriteOnce PVC can't be shared across pods. Set progress.storage.pvc.accessModes to include ReadWriteMany (with a suitable storageClassName), use progress.storage.type=existingClaim backed by RWX, or keep replicaCount=1." }}
+{{- end }}
+{{- if and (eq .Values.tutorials.storage.type "pvc") (has "ReadWriteOnce" .Values.tutorials.storage.pvc.accessModes) (not (has "ReadWriteMany" .Values.tutorials.storage.pvc.accessModes)) }}
+{{- fail "replicaCount>1 with a ReadWriteOnce tutorials PVC can't be shared across pods. Use ReadWriteMany, an emptyDir with gitSync (per-pod), or keep replicaCount=1." }}
+{{- end }}
+{{- end }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "lathe.fullname" . }}
+  labels:
+    {{- include "lathe.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.replicaCount }}
+  {{- with .Values.strategy }}
+  strategy:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  selector:
+    matchLabels:
+      {{- include "lathe.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      {{- with .Values.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      labels:
+        {{- include "lathe.selectorLabels" . | nindent 8 }}
+        {{- with .Values.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      serviceAccountName: {{ include "lathe.serviceAccountName" . }}
+      # The server never calls the Kubernetes API.
+      automountServiceAccountToken: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.podSecurityContext }}
+      securityContext:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- if .Values.tutorials.gitSync.enabled }}
+      # One-time initial sync so the library exists before the server starts
+      # (clean readiness, and fast-fail on bad credentials/repo).
+      initContainers:
+        - name: git-sync-init
+          image: "{{ .Values.tutorials.gitSync.image.repository }}:{{ .Values.tutorials.gitSync.image.tag }}"
+          imagePullPolicy: {{ .Values.tutorials.gitSync.image.pullPolicy }}
+          {{- with .Values.tutorials.gitSync.securityContext }}
+          securityContext:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          env:
+            - name: GITSYNC_ONE_TIME
+              value: "true"
+            {{- include "lathe.gitSyncEnv" . | nindent 12 }}
+          {{- with .Values.tutorials.gitSync.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          volumeMounts:
+            {{- include "lathe.gitSyncVolumeMounts" . | nindent 12 }}
+      {{- end }}
+      containers:
+        - name: lathe
+          image: {{ include "lathe.image" . | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          {{- with .Values.securityContext }}
+          securityContext:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          env:
+            - name: LATHE_HOST
+              value: "0.0.0.0"
+            - name: LATHE_PORT
+              value: {{ .Values.config.port | quote }}
+            - name: LATHE_TUTORIALS_DIR
+              value: {{ include "lathe.tutorialsDir" . | quote }}
+            {{- if .Values.progress.enabled }}
+            - name: LATHE_PROGRESS_DIR
+              value: {{ .Values.progress.mountPath | quote }}
+            {{- else }}
+            # Turn the feature fully off. LATHE_PROGRESS=false is the hard switch;
+            # the empty LATHE_PROGRESS_DIR overrides the value baked into the image
+            # (otherwise the server would inherit it and run in dedicated mode,
+            # writing to the image's VOLUME anonymous mount).
+            - name: LATHE_PROGRESS
+              value: "false"
+            - name: LATHE_PROGRESS_DIR
+              value: ""
+            {{- end }}
+            # Trust the username header only when a trusted layer sets it;
+            # otherwise blank it so the server ignores any client-supplied copy
+            # (everyone -> "default" bucket, no cross-user spoofing).
+            - name: LATHE_USER_HEADER
+              value: {{ if eq (include "lathe.trustUserHeader" .) "true" }}{{ .Values.config.userHeader | quote }}{{ else }}""{{ end }}
+            {{- with .Values.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.config.port }}
+              protocol: TCP
+          {{- with .Values.livenessProbe }}
+          livenessProbe:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with .Values.readinessProbe }}
+          readinessProbe:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with .Values.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          volumeMounts:
+            - name: tutorials
+              mountPath: {{ .Values.tutorials.mountPath }}
+              readOnly: {{ .Values.tutorials.readOnly }}
+            {{- if .Values.progress.enabled }}
+            - name: progress
+              mountPath: {{ .Values.progress.mountPath }}
+            {{- end }}
+            {{- with .Values.extraVolumeMounts }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+        {{- if .Values.tutorials.gitSync.enabled }}
+        # Continuous sidecar — polls the repo and atomically flips the symlink;
+        # the server re-reads the directory per request, so updates are live.
+        - name: git-sync
+          image: "{{ .Values.tutorials.gitSync.image.repository }}:{{ .Values.tutorials.gitSync.image.tag }}"
+          imagePullPolicy: {{ .Values.tutorials.gitSync.image.pullPolicy }}
+          {{- with .Values.tutorials.gitSync.securityContext }}
+          securityContext:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          env:
+            {{- include "lathe.gitSyncEnv" . | nindent 12 }}
+          {{- with .Values.tutorials.gitSync.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          volumeMounts:
+            {{- include "lathe.gitSyncVolumeMounts" . | nindent 12 }}
+        {{- end }}
+      volumes:
+        - name: tutorials
+          {{- include "lathe.tutorials.volumeSource" . | nindent 10 }}
+        {{- if .Values.progress.enabled }}
+        - name: progress
+          {{- include "lathe.progress.volumeSource" . | nindent 10 }}
+        {{- end }}
+        {{- if and .Values.tutorials.gitSync.enabled .Values.tutorials.gitSync.credentials.ssh.enabled }}
+        - name: git-ssh
+          secret:
+            secretName: {{ required "tutorials.gitSync.credentials.ssh.existingSecret is required for SSH" .Values.tutorials.gitSync.credentials.ssh.existingSecret }}
+            defaultMode: 0400
+        {{- end }}
+        {{- with .Values.extraVolumes }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}

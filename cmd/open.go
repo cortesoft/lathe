@@ -20,6 +20,6 @@ var openCmd = &cobra.Command{
 }
 
 func init() {
-	openCmd.Flags().IntVar(&servePort, "port", 4242, "port where lathe serve is running")
+	openCmd.Flags().IntVar(&servePort, "port", envDefaultPort(), "port where lathe serve is running (overrides $LATHE_PORT)")
 	rootCmd.AddCommand(openCmd)
 }

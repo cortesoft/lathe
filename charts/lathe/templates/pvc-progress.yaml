@@ -1,0 +1,21 @@
+{{- if and .Values.progress.enabled (eq .Values.progress.storage.type "pvc") }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "lathe.fullname" . }}-progress
+  labels:
+    {{- include "lathe.labels" . | nindent 4 }}
+  {{- with .Values.progress.storage.pvc.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  accessModes:
+    {{- toYaml .Values.progress.storage.pvc.accessModes | nindent 4 }}
+  resources:
+    requests:
+      storage: {{ .Values.progress.storage.pvc.size }}
+  {{- with .Values.progress.storage.pvc.storageClassName }}
+  storageClassName: {{ . | quote }}
+  {{- end }}
+{{- end }}

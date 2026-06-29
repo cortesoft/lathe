@@ -3,3 +3,5 @@
 .claude/
 # GoReleaser build output
 /dist/
+# Packaged Helm charts (publish via scripts/release.sh)
+*.tgz

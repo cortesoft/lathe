@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"html/template"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -36,15 +37,90 @@ var stylesCSS string
 //go:embed static/fonts/KaTeX_*.woff2
 var staticFS embed.FS
 
+// DefaultUserHeader is the request header consulted for the authenticated
+// reader's username when per-user progress is in effect. It's the de-facto
+// convention emitted by ingress auth proxies (nginx-ingress, oauth2-proxy), and
+// is overridable via WithUserHeader / --user-header / $LATHE_USER_HEADER.
+const DefaultUserHeader = "X-Forwarded-User"
+
+// defaultUser is the progress bucket used when no username header is present —
+// e.g. local single-user `lathe serve`, or an unauthenticated deployment.
+const defaultUser = "default"
+
 type Server struct {
 	tutorialsDir string
-	layoutTmpl   *template.Template
-	listTmpl     *template.Template
-	highlightCSS template.CSS
-	designCSS    template.CSS
+	// readOnly is set when the tutorials directory can't be written to (e.g. a
+	// Docker/Kubernetes :ro data mount). In that mode the destructive delete
+	// endpoint is disabled and its UI hidden. It's probed once at startup — the
+	// mount doesn't change under a running server.
+	readOnly bool
+	// progressDir, when set, relocates reading-progress storage off the
+	// tutorials directory and onto a dedicated (separately mountable, writable)
+	// volume, partitioned per user as <progressDir>/<user>/<slug>.json. Empty
+	// keeps the legacy in-place layout (<tutorialsDir>/<slug>/progress.json),
+	// which is single-user by nature.
+	progressDir string
+	// userHeader is the request header carrying the authenticated username for
+	// per-user progress; empty disables the lookup (everyone is defaultUser).
+	userHeader string
+	// progressEnabled gates the whole reading-progress feature. When false,
+	// progress is never saved OR displayed, regardless of where it would be
+	// stored — distinct from "the store isn't writable". A deployment uses this
+	// to turn progress fully off (otherwise, with no dedicated dir, it would fall
+	// back to writable in-place storage in the tutorials dir).
+	progressEnabled bool
+	// progressWritable reports whether progress can be persisted: the tutorials
+	// dir for in-place mode, or progressDir for dedicated mode (and always false
+	// when progressEnabled is false). When false, the save-progress UI is hidden
+	// and the endpoint no-ops cleanly.
+	progressWritable bool
+	layoutTmpl       *template.Template
+	listTmpl         *template.Template
+	highlightCSS     template.CSS
+	designCSS        template.CSS
 }
 
-func NewServer(tutorialsDir string) *Server {
+// Option configures a Server at construction. Options are applied before the
+// filesystem-derived fields (readOnly, progressWritable) are probed.
+type Option func(*Server)
+
+// WithProgressDir stores reading progress under a dedicated directory (separate
+// from the tutorials mount) and enables per-user partitioning. An empty dir is
+// a no-op (in-place, single-user storage).
+func WithProgressDir(dir string) Option {
+	return func(s *Server) { s.progressDir = strings.TrimSpace(dir) }
+}
+
+// WithUserHeader sets the request header consulted for the reader's username.
+// An empty header keeps everyone in the defaultUser bucket.
+func WithUserHeader(header string) Option {
+	return func(s *Server) { s.userHeader = strings.TrimSpace(header) }
+}
+
+// WithProgress turns the reading-progress feature on or off. Off means no save
+// UI, no saving, and no saved-position display — even when the tutorials dir is
+// writable (which would otherwise enable in-place progress).
+func WithProgress(enabled bool) Option {
+	return func(s *Server) { s.progressEnabled = enabled }
+}
+
+// dirWritable reports whether new files can be created in dir. Used once at
+// startup to detect a read-only tutorials or progress mount.
+func dirWritable(dir string) bool {
+	if dir == "" {
+		return false
+	}
+	f, err := os.CreateTemp(dir, ".lathe-writable-")
+	if err != nil {
+		return false
+	}
+	name := f.Name()
+	_ = f.Close()
+	_ = os.Remove(name)
+	return true
+}
+
+func NewServer(tutorialsDir string, opts ...Option) *Server {
 	funcMap := template.FuncMap{
 		"add":          func(a, b int) int { return a + b },
 		"cardProgress": cardProgress,
@@ -57,13 +133,38 @@ func NewServer(tutorialsDir string) *Server {
 	if err != nil {
 		panic(fmt.Sprintf("lathe: failed to build syntax-highlight CSS: %v", err))
 	}
-	return &Server{
-		tutorialsDir: tutorialsDir,
-		layoutTmpl:   layoutTmpl,
-		listTmpl:     listTmpl,
-		highlightCSS: css,
-		designCSS:    template.CSS(stylesCSS),
+	s := &Server{
+		tutorialsDir:    tutorialsDir,
+		userHeader:      DefaultUserHeader,
+		progressEnabled: true,
+		layoutTmpl:      layoutTmpl,
+		listTmpl:        listTmpl,
+		highlightCSS:    css,
+		designCSS:       template.CSS(stylesCSS),
 	}
+	for _, o := range opts {
+		o(s)
+	}
+	s.readOnly = !dirWritable(tutorialsDir)
+	// Progress is writable when the feature is on AND its backing location is:
+	// the dedicated volume in dedicated mode, otherwise the tutorials dir itself.
+	switch {
+	case !s.progressEnabled:
+		s.progressWritable = false
+	case s.progressDir != "":
+		s.progressWritable = dirWritable(s.progressDir)
+	default:
+		s.progressWritable = !s.readOnly
+	}
+	return s
+}
+
+// ProgressWritable reports whether reading progress can be persisted. The CLI
+// uses it to warn when an explicitly-configured progress dir came back
+// non-writable (e.g. a Kubernetes PVC or host bind-mount not owned by the
+// container user), which would otherwise silently disable progress saving.
+func (s *Server) ProgressWritable() bool {
+	return s.progressWritable
 }
 
 func (s *Server) Handler() http.Handler {
@@ -144,14 +245,26 @@ func (s *Server) handleList(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "could not read tutorials", http.StatusInternalServerError)
 		return
 	}
+	user := s.requestUser(r)
 	var tutorials []*store.Tutorial
 	for _, e := range entries {
 		if !e.IsDir() {
 			continue
 		}
-		tut, err := store.ReadMetadata(filepath.Join(s.tutorialsDir, e.Name()))
+		tutDir := filepath.Join(s.tutorialsDir, e.Name())
+		tut, err := store.ReadMetadata(tutDir)
 		if err != nil {
 			continue
+		}
+		// When progress is off, don't display any saved position (ReadMetadata
+		// may have loaded an in-place one). In dedicated mode the sidecar isn't in
+		// the tutorial dir, so load this reader's progress from the configured
+		// store, standing in for whatever ReadMetadata found (or didn't) in-place.
+		switch {
+		case !s.progressEnabled:
+			tut.Progress = nil
+		case s.progressDir != "":
+			tut.Progress = s.readProgress(tutDir, e.Name(), user)
 		}
 		tutorials = append(tutorials, tut)
 	}
@@ -180,6 +293,7 @@ func (s *Server) handleList(w http.ResponseWriter, r *http.Request) {
 	var buf bytes.Buffer
 	if err := s.listTmpl.Execute(&buf, map[string]any{
 		"Tutorials":    tutorials,
+		"ReadOnly":     s.readOnly,
 		"CSS":          s.designCSS,
 		"HighlightCSS": s.highlightCSS,
 	}); err != nil {
@@ -210,6 +324,7 @@ func (s *Server) handleTutorial(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	s.attachProgress(tut, tutDir, slug, r)
 	// Any tutorial with parts (single or series) lives in part-NN.md files, not
 	// index.md. Prefer a valid saved-progress part when one is saved, otherwise keep
 	// the historical first-part redirect. The index.md fallback is only for
@@ -245,6 +360,7 @@ func (s *Server) handlePart(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	s.attachProgress(tut, tutDir, slug, r)
 	s.renderPart(w, tut, tutDir, part)
 }
 
@@ -279,16 +395,35 @@ func partIndex(tut *store.Tutorial, part string) int {
 // sameOrigin reports whether a state-changing request originated from a page
 // served by this server. It rejects a *present* Origin or Referer that points
 // elsewhere — the defense against CSRF, where another site (or a LAN device)
-// POSTs to our predictable localhost port. A request with neither header (e.g.
-// curl, or a same-origin form POST that omits Origin) is allowed.
+// POSTs to our predictable port. A request with neither header (e.g. curl, or a
+// same-origin form POST that omits Origin) is allowed.
 func sameOrigin(r *http.Request) bool {
 	if origin := r.Header.Get("Origin"); origin != "" {
-		return isLocalOrigin(origin)
+		return originAllowed(r, origin)
 	}
 	if ref := r.Header.Get("Referer"); ref != "" {
-		return isLocalOrigin(ref)
+		return originAllowed(r, ref)
 	}
 	return true
+}
+
+// originAllowed accepts a state-changing request's Origin/Referer when it is
+// same-origin — its host matches the host the page was served on (r.Host, which
+// an ingress forwards as the external hostname) — or a loopback host (local
+// `lathe serve`). This is what lets per-user progress saves work behind an
+// ingress at a real hostname (e.g. https://lathe.example.com), while still
+// rejecting a foreign site's Origin. (Requires the ingress to preserve the Host
+// header, which nginx-ingress / oauth2-proxy do by default.)
+func originAllowed(r *http.Request, raw string) bool {
+	if isLocalOrigin(raw) {
+		return true
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return false
+	}
+	host := u.Hostname()
+	return host != "" && host == requestHostname(r)
 }
 
 // isLocalOrigin reports whether a URL's host is loopback. We match on host
@@ -302,7 +437,22 @@ func isLocalOrigin(raw string) bool {
 	return host == "localhost" || host == "127.0.0.1" || host == "::1"
 }
 
+// requestHostname is r.Host with any port stripped, for a port-agnostic
+// same-origin comparison.
+func requestHostname(r *http.Request) string {
+	if host, _, err := net.SplitHostPort(r.Host); err == nil {
+		return host
+	}
+	return r.Host
+}
+
 func (s *Server) handleDelete(w http.ResponseWriter, r *http.Request) {
+	// A read-only tutorials mount makes deletion impossible by design; reject it
+	// up front rather than attempting a RemoveAll that would fail mid-flight.
+	if s.readOnly {
+		http.Error(w, "server is read-only", http.StatusMethodNotAllowed)
+		return
+	}
 	if !sameOrigin(r) {
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return
@@ -437,6 +587,8 @@ func (s *Server) renderPart(w http.ResponseWriter, tut *store.Tutorial, tutDir, 
 	if err := s.layoutTmpl.Execute(&buf, map[string]any{
 		"Title":             tut.Title,
 		"Tutorial":          tut,
+		"ReadOnly":          s.readOnly,
+		"ProgressSaving":    s.progressWritable,
 		"VerifyResult":      verifyResult,
 		"VerifiedDate":      verifiedDate,
 		"UnverifiedCount":   unverifiedCount,

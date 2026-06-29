@@ -1,0 +1,17 @@
+apiVersion: v2
+name: lathe
+description: Serve a Lathe tutorial library over the web — optionally git-synced, with per-user reading progress and ingress auth.
+type: application
+# version is the chart version; appVersion tracks the lathe app/image version.
+version: 0.1.1
+appVersion: "0.1.1"
+home: https://github.com/devenjarvis/lathe
+sources:
+  - https://github.com/devenjarvis/lathe
+keywords:
+  - tutorials
+  - documentation
+  - learning
+  - lathe
+maintainers:
+  - name: devenjarvis
