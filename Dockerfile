@@ -65,15 +65,18 @@ ENV LATHE_HOST=0.0.0.0 \
 
 EXPOSE 4242
 
-# Reading progress should outlive the container, so the progress dir is a named
-# volume by default. It must be WRITABLE by uid/gid 10001: a fresh Docker named
-# volume inherits the dir's ownership above (works out of the box), but a host
-# bind-mount or a Kubernetes PVC does NOT — chown it to 10001:10001, or set the
-# Pod's fsGroup: 10001. If it isn't writable, progress saving is disabled and the
-# server logs a warning at startup. Tutorials are intentionally NOT a VOLUME:
+# Reading progress is written to LATHE_PROGRESS_DIR (above). For plain Docker,
+# mount a volume there to keep it across container removal:
+#   -v lathe-progress:/var/lib/lathe/progress
+# (chown the host dir / set the Pod's fsGroup to 10001 so it's writable by the
+# container user; the server logs a warning at startup if it isn't.)
+#
+# Deliberately NOT declared as a VOLUME: in Kubernetes a Dockerfile VOLUME
+# becomes a surprise writable anonymous mount that overrides the chart's intent
+# (it would re-enable progress even when the chart disables it). The chart
+# manages the progress volume explicitly. Tutorials likewise aren't baked in:
 # mount them read-only at run time (under ~/.lathe), or bake them into a derived
 # image (FROM this image; COPY your-tutorials /home/lathe/.lathe/tutorials).
-VOLUME ["/var/lib/lathe/progress"]
 
 USER lathe
 WORKDIR /home/lathe
